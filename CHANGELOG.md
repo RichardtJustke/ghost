@@ -1,3 +1,9 @@
+### 2.9.1
+
+- feat(installer): the wallpaper pack is now downloaded as a release archive (with checksum check and installed-version stamp) instead of cloning the whole repository, falling back to the master tarball
+- chore: wallpaper installer test added in install/tests
+- chore: bump version to 2.9.1
+
 ### 2.9.0
 
 - feat(dictation): voice dictation with SUPER+Y (types at the cursor) and SUPER+J (cleaned up by an LLM and saved to ~/Documentos/diario); transcription through Groq, nothing runs between dictations

@@ -1723,6 +1723,14 @@
       "already_installed": "já instalado",
       "failed_count": "{count} pacote(s) falharam ao instalar",
       "done": "Setup pessoal concluído"
+    },
+    "wallpapers": {
+      "downloading": "Baixando o pacote de wallpapers...",
+      "installing": "Instalando wallpapers",
+      "up_to_date": "-> O pacote de wallpapers {version} já está instalado.",
+      "download_failed": "Não foi possível baixar o pacote de wallpapers, ignorando. Baixe depois em github.com/RichardtJustke/ghost-wallpapers.",
+      "extract_failed": "Não foi possível extrair o arquivo de wallpapers, ignorando.",
+      "checksum_failed": "O pacote de wallpapers falhou na verificação de checksum, ignorando."
     }
   },
   "translator": {

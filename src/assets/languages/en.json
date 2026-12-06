@@ -1744,6 +1744,14 @@
       "already_installed": "already installed",
       "failed_count": "{count} package(s) failed to install",
       "done": "Personal setup complete"
+    },
+    "wallpapers": {
+      "downloading": "Downloading wallpaper pack...",
+      "installing": "Installing wallpapers",
+      "up_to_date": "-> Wallpaper pack {version} is already installed.",
+      "download_failed": "Could not download the wallpaper pack, skipping. You can download it later from github.com/RichardtJustke/ghost-wallpapers.",
+      "extract_failed": "Could not unpack the wallpaper archive, skipping.",
+      "checksum_failed": "Wallpaper pack download failed its checksum check, skipping."
     }
   },
   "translator": {
