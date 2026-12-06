@@ -87,6 +87,11 @@ PanelWindow {
     property int clipOffset: 0
     property bool hasMoreClips: true
     property bool fetchPending: false
+    // Every text entry with its full text, so searching covers the whole
+    // history and not only the pages already loaded
+    property var searchPool: []
+    property bool searchPoolDirty: true
+    property bool refreshAfterAction: false
 
     // Snapshot of the clip under clipList.currentIndex, shown in the preview pane
     property var selectedClip: null
@@ -166,7 +171,7 @@ PanelWindow {
     function fetchPreviewText() {
         if (previewClipId === "" || fullTextFetcher.running) return;
         fetchingClipId = previewClipId;
-        fullTextFetcher.command = ["cliphist", "decode", fetchingClipId];
+        fullTextFetcher.command = ["python3", Caching.qsDir + "/clipboard/clip_fetcher.py", "decode", fetchingClipId, Caching.getCacheDir("clipboard")];
         fullTextFetcher.running = true;
     }
 
@@ -180,6 +185,7 @@ PanelWindow {
         command: ["wl-paste", "--watch", "echo", "1"]
         stdout: SplitParser {
             onRead: (data) => {
+                clipboardWindow.searchPoolDirty = true;
                 if (clipboardWindow.isVisible) {
                     clipWatchDebounce.restart();
                 } else {
@@ -261,9 +267,11 @@ PanelWindow {
         let pinnedLabel = t("clipboard.pinned", "Pinned");
         let recentLabel = t("clipboard.recent", "Recent");
 
-        for (let i = 0; i < clipboardWindow.allFetchedClips.length; i++) {
-            let item = clipboardWindow.allFetchedClips[i];
-            let contentLower = (item.content || "").toLowerCase();
+        // With a query, search the full index of the whole history
+        let source = (q.length > 0 && clipboardWindow.searchPool.length > 0) ? clipboardWindow.searchPool : clipboardWindow.allFetchedClips;
+        for (let i = 0; i < source.length; i++) {
+            let item = source[i];
+            let contentLower = (item.search || item.content || "").toLowerCase();
             let matchQuality = 0;
             let matches = false;
 
@@ -334,7 +342,29 @@ PanelWindow {
 
     function filterClips(query) {
         clipboardWindow.pendingQuery = query;
+        if (query.trim().length > 0) clipboardWindow.ensureSearchPool();
         filterDebounceTimer.restart();
+    }
+
+    function ensureSearchPool() {
+        if (!clipboardWindow.searchPoolDirty || searchPoolProc.running) return;
+        searchPoolProc.command = ["python3", Caching.qsDir + "/clipboard/clip_fetcher.py", "index", Caching.getCacheDir("clipboard")];
+        searchPoolProc.running = true;
+    }
+
+    Process {
+        id: searchPoolProc
+        running: false
+        stdout: StdioCollector {
+            onStreamFinished: {
+                try {
+                    clipboardWindow.searchPool = JSON.parse(this.text.trim() || "[]");
+                    clipboardWindow.searchPoolDirty = false;
+                } catch (e) {}
+                let q = searchInput.text;
+                if (q.trim().length > 0) clipboardWindow.executeClipFilter(q);
+            }
+        }
     }
 
     Timer {
@@ -402,6 +432,12 @@ PanelWindow {
     Process {
         id: clipActionProc
         running: false
+        onExited: {
+            if (clipboardWindow.refreshAfterAction) {
+                clipboardWindow.refreshAfterAction = false;
+                clipboardWindow.refreshClips();
+            }
+        }
     }
 
     function refreshClips() {
@@ -424,15 +460,15 @@ PanelWindow {
 
     function copyClip(id, isPinned) {
         if (typeof Sounds !== "undefined") Sounds.playSfx("system/quick_click.wav");
-        if (isPinned) {
-            Quickshell.execDetached(["bash", "-c", "cliphist decode " + id + " | wl-copy && (sleep 0.15; NEW_ID=$(cliphist list | head -n 1 | awk '{print $1}'); python3 " + Caching.qsDir + "/clipboard/clip_fetcher.py pin $NEW_ID " + Caching.getCacheDir("clipboard") + ") &"]);
-        } else {
-            Quickshell.execDetached(["bash", "-c", "cliphist decode " + id + " | wl-copy"]);
-        }
+        // Pins keep their own copy, so they are read through the fetcher too
+        Quickshell.execDetached(["bash", "-c", "python3 \"$1\" decode \"$2\" \"$3\" | wl-copy", "ghost-copy",
+            Caching.qsDir + "/clipboard/clip_fetcher.py", id.toString(), Caching.getCacheDir("clipboard")]);
         closeClipboard();
     }
 
     function pinClip(id) {
+        clipboardWindow.searchPoolDirty = true;
+        clipboardWindow.refreshAfterAction = true;
         clipActionProc.command = ["python3", Caching.qsDir + "/clipboard/clip_fetcher.py", "pin", id.toString(), Caching.getCacheDir("clipboard")];
         clipActionProc.running = true;
         for (let i = 0; i < clipboardWindow.allFetchedClips.length; i++) {
@@ -445,10 +481,12 @@ PanelWindow {
     }
 
     function deleteClip(id, index) {
+        clipboardWindow.searchPoolDirty = true;
         clipActionProc.command = ["python3", Caching.qsDir + "/clipboard/clip_fetcher.py", "delete", id.toString(), Caching.getCacheDir("clipboard")];
         clipActionProc.running = true;
         clipboardWindow.allFetchedClips = clipboardWindow.allFetchedClips.filter(item => item.id.toString() !== id.toString());
         clipBoxModel.remove(index);
+        clipboardWindow.searchPool = clipboardWindow.searchPool.filter(item => item.id.toString() !== id.toString());
         Qt.callLater(clipboardWindow.syncSelection);
     }
 
@@ -457,6 +495,10 @@ PanelWindow {
         clipBoxModel.clear();
         clipList.resetScroll();
         syncSelection();
+        clipboardWindow.searchPoolDirty = true;
+        clipboardWindow.searchPool = [];
+        // Clearing the history keeps the pins: reload them once the wipe is done
+        clipboardWindow.refreshAfterAction = true;
         clipActionProc.command = ["python3", Caching.qsDir + "/clipboard/clip_fetcher.py", "wipe", Caching.getCacheDir("clipboard")];
         clipActionProc.running = true;
     }

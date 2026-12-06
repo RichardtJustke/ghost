@@ -5,6 +5,7 @@ EXTRA_CONFIGS=(
     "cava"
     "fastfetch"
     "xfetch"
+    "cliphist"
 )
 
 render_wallpaper_progress() {

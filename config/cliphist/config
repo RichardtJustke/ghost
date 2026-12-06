@@ -1,0 +1,3 @@
+# Clipboard history size (cliphist default is 750). Pinned items do not depend
+# on this: Ghost keeps its own copy of them.
+max-items 3000
