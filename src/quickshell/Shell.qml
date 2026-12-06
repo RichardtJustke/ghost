@@ -91,6 +91,10 @@ ShellRoot {
         function cancel(): void {
             if (dictationLoader.item) dictationLoader.item.cancel();
         }
+
+        function pause(): void {
+            if (dictationLoader.item) dictationLoader.item.togglePause();
+        }
     }
 
     // Polkit window only exists while an authentication request is open

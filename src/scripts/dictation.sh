@@ -40,19 +40,40 @@ api_key() {
     fi
 }
 
+# Personal dictionary: one term per line in ~/.config/ghost/dictionary.txt.
+# Sent to Whisper as a prompt so names and jargon are spelled correctly.
+DICT_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/ghost/dictionary.txt"
+whisper_prompt() {
+    local context="$1" terms=""
+    if [ -r "$DICT_FILE" ]; then
+        terms=$(grep -v '^[[:space:]]*\(#\|$\)' "$DICT_FILE" | head -n 60 | paste -sd, - | cut -c1-500)
+    fi
+    # Whisper only reads the last ~224 tokens, so keep the prompt short
+    printf '%s %s' "${terms:+Termos: $terms.}" "$(printf '%s' "$context" | tail -c 300)"
+}
+
 transcribe() {
-    local audio="$1" key="$2" resp
+    local audio="$1" key="$2" context="$3" resp prompt
     local lang_args=()
     [ "$LANG_CODE" != auto ] && lang_args=(-F "language=$LANG_CODE")
-    resp=$(curl -sS --max-time 60 "$API/audio/transcriptions" \
-        -H "Authorization: Bearer $key" \
-        -F "file=@$audio" \
-        -F "model=whisper-large-v3-turbo" \
-        "${lang_args[@]}" \
-        -F "response_format=json") || fail "Sem conexão com a Groq"
-    local err
-    err=$(jq -r '.error.message // empty' <<< "$resp" 2>/dev/null)
-    [ -n "$err" ] && fail "Groq: $err"
+    prompt=$(whisper_prompt "$context")
+    local attempt err=""
+    for attempt in 1 2 3; do
+        resp=$(curl -sS --max-time 60 "$API/audio/transcriptions" \
+            -H "Authorization: Bearer $key" \
+            -F "file=@$audio" \
+            -F "model=whisper-large-v3-turbo" \
+            --form-string "prompt=$prompt" \
+            "${lang_args[@]}" \
+            -F "response_format=json") || { err="Sem conexão com a Groq"; sleep "$attempt"; continue; }
+        err=$(jq -r '.error.message // empty' <<< "$resp" 2>/dev/null)
+        [ -z "$err" ] && break
+        err="Groq: $err"
+        # a bad key will not get better by retrying
+        case "$err" in *"Invalid API Key"*|*"invalid_api_key"*) break ;; esac
+        sleep "$attempt"
+    done
+    [ -n "$err" ] && fail "$err"
     jq -r '.text // empty' <<< "$resp" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
 }
 
@@ -77,7 +98,7 @@ Responda apenas com o texto final, sem comentários.'
 # Firefox and Chromium-based apps ignore, so they get number-row keys instead
 # of letters. The previous clipboard is restored afterwards.
 paste_text_hyprland() {
-    local text="$1" class mods saved mime
+    local text="$1" class mods mime
     [ -n "$HYPRLAND_INSTANCE_SIGNATURE" ] || return 1
     command -v wl-copy >/dev/null 2>&1 || return 1
 
@@ -88,21 +109,35 @@ paste_text_hyprland() {
         *) mods="CTRL" ;;
     esac
 
-    saved=$(mktemp)
-    mime=$(wl-paste --list-types 2>/dev/null | head -n1)
-    if [ -n "$mime" ]; then
-        wl-paste --no-newline --type "$mime" > "$saved" 2>/dev/null || mime=""
+    # Several chunks can be pasted in a row. The original clipboard is saved
+    # only once, and only the last paste restores it, otherwise an earlier
+    # restore would overwrite the text of a later chunk before it is pasted.
+    local state="${XDG_RUNTIME_DIR:-/tmp}/ghost-dictation-clip" gen
+    mkdir -p "$state"
+    # a pending marker older than 10 s is stale (restorer was killed)
+    if [ ! -e "$state/pending" ] || [ $(( $(date +%s) - $(stat -c %Y "$state/pending") )) -gt 10 ]; then
+        rm -f "$state/saved" "$state/mime"
+        mime=$(wl-paste --list-types 2>/dev/null | head -n1)
+        if [ -n "$mime" ] && wl-paste --no-newline --type "$mime" > "$state/saved" 2>/dev/null; then
+            printf '%s' "$mime" > "$state/mime"
+        fi
     fi
+    : > "$state/pending"
+    gen="$$-$(date +%s%N)"
+    printf '%s' "$gen" > "$state/gen"
 
-    printf '%s' "$text" | wl-copy || { rm -f "$saved"; return 1; }
+    printf '%s' "$text" | wl-copy || return 1
     sleep 0.05
     hyprctl dispatch "hl.dsp.send_shortcut({ mods = \"$mods\", key = \"V\" })" >/dev/null 2>&1
 
     # Give the app time to read the clipboard before restoring it
     (
-        sleep 0.5
-        if [ -n "$mime" ]; then wl-copy --type "$mime" < "$saved"; fi
-        rm -f "$saved"
+        sleep 0.8
+        [ "$(cat "$state/gen" 2>/dev/null)" = "$gen" ] || exit 0
+        if [ -s "$state/mime" ]; then
+            wl-copy --type "$(cat "$state/mime")" < "$state/saved"
+        fi
+        rm -f "$state/saved" "$state/mime" "$state/pending"
     ) >/dev/null 2>&1 &
     return 0
 }
@@ -132,7 +167,7 @@ case "$1" in
         key=$(api_key)
         [ -n "$key" ] || fail "Chave da Groq não encontrada em $KEY_FILE"
 
-        text=$(transcribe "$audio" "$key") || exit 1
+        text=$(transcribe "$audio" "$key" "") || exit 1
         rm -f "$audio"
         [ -n "$text" ] || fail "Não entendi nada, tente de novo"
 
@@ -143,6 +178,45 @@ case "$1" in
             type_text "$text"
         fi
         printf '%s\n' "$text"
+        ;;
+    # chunk <audio> [previous text]: transcribe one chunk, print the text.
+    # The audio file is deleted on success and kept on failure.
+    chunk)
+        audio="$2"; context="$3"
+        [ -s "$audio" ] || fail "Trecho de áudio vazio"
+        key=$(api_key)
+        [ -n "$key" ] || fail "Chave da Groq não encontrada em $KEY_FILE"
+        text=$(transcribe "$audio" "$key" "$context") || exit 1
+        rm -f "$audio"
+        # On noise Whisper sometimes just repeats its prompt; drop that
+        if [ "${#text}" -ge 6 ] && [[ "$context" == *"$text"* ]]; then text=""; fi
+        printf '%s\n' "$text"
+        ;;
+    # type: type $GHOST_DICTATION_TEXT (or stdin) into the focused window
+    type)
+        text="${GHOST_DICTATION_TEXT-$(cat)}"
+        [ -n "$text" ] && type_text "$text"
+        ;;
+    # journal: read the raw transcription from $GHOST_DICTATION_TEXT or stdin (one chunk per line),
+    # clean it up in batches and append it to today's journal
+    journal)
+        key=$(api_key)
+        batch=""; result=""
+        flush_batch() {
+            [ -n "$batch" ] || return
+            local cleaned
+            cleaned=$(cleanup "$batch" "$key")
+            result="${result:+$result$'\n\n'}$cleaned"
+            batch=""
+        }
+        while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            batch="${batch:+$batch }$line"
+            [ "${#batch}" -ge 4000 ] && flush_batch
+        done < <(if [ -n "${GHOST_DICTATION_TEXT+x}" ]; then printf '%s\n' "$GHOST_DICTATION_TEXT"; else cat; fi)
+        flush_batch
+        [ -n "$result" ] || fail "Nada para salvar"
+        append_journal "$result"
         ;;
     *)
         echo "uso: dictation.sh process <audio.wav> <type|journal>" >&2
