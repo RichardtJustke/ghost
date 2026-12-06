@@ -70,6 +70,27 @@ if command -v systemctl >/dev/null 2>&1; then
     fi
 fi
 
+# cliphist drops everything past max-items (default 750); the history is the
+# reason people search the clipboard, so a bigger limit is expected.
+if command -v cliphist >/dev/null 2>&1; then
+    if grep -qE '^[[:space:]]*max-items[[:space:]]+[0-9]+' "${XDG_CONFIG_HOME:-$HOME/.config}/cliphist/config" 2>/dev/null; then
+        ok "clipboard history limit configured"
+    else
+        warn "clipboard history keeps only 750 items — create ~/.config/cliphist/config with 'max-items 3000' and restart the wl-paste listeners"
+    fi
+fi
+
+# Ghost draws its own notifications. If another daemon (dunst, mako...) owns
+# the bus name, notifications show up in that daemon's plain style instead.
+if command -v busctl >/dev/null 2>&1; then
+    notif_owner=$(busctl --user status org.freedesktop.Notifications 2>/dev/null | sed -n 's/^Comm=//p')
+    case "$notif_owner" in
+        quickshell) ok "notifications served by Ghost" ;;
+        "") warn "no notification daemon is running" ;;
+        *) bad "notifications are served by $notif_owner, not Ghost — run 'systemctl --user mask $notif_owner.service', stop it and run 'ghost reload'" ;;
+    esac
+fi
+
 if [ -n "$GROQ_API_KEY" ] || [ -s "${XDG_CONFIG_HOME:-$HOME/.config}/ghost/groq_key" ]; then
     ok "Groq API key (dictation)"
 else

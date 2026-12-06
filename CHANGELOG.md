@@ -1,3 +1,15 @@
+### Unreleased
+
+- fix(clipboard): pinned items keep their own copy (text or image) in ~/.local/state/ghost/clipboard, so they no longer disappear when cliphist trims its history; clearing the history keeps the pins
+- fix(clipboard): search now covers the whole history and the full text of each entry, not only the first 60 items and the 100 character preview
+- feat(clipboard): history limit raised from 750 to 3000 items through ~/.config/cliphist/config; `ghost doctor` checks it
+- feat(dictation): no more 5 minute limit; the recording is cut into chunks at natural pauses and each chunk is transcribed while you keep talking, so the last bit is fast; the text is pasted once, when you stop
+- feat(dictation): pause/resume with `ghost dictate pause`; live input level in the pill
+- feat(dictation): a muted or silent microphone is reported ("Microfone mudo" / "Microfone sem sinal") instead of failing with an empty transcription; silent chunks are no longer sent to Whisper
+- feat(dictation): personal dictionary in ~/.config/ghost/dictionary.txt (one term per line) is sent to Whisper as a prompt, together with the previous text for continuity
+- feat(cli): `ghost dictate [journal|pause|cancel]`
+- feat(doctor): warns when another notification daemon (dunst, mako...) owns the notification bus name instead of Ghost
+
 ### 2.9.1
 
 - feat(installer): the wallpaper pack is now downloaded as a release archive (with checksum check and installed-version stamp) instead of cloning the whole repository, falling back to the master tarball
